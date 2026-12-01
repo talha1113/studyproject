@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZeroKey Clipper</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+ body{background:#111827;color:#e8e4da;font-family:ui-sans-serif,system-ui,sans-serif}
+ .card{background:#1a2234;border:1px solid #2a3550;border-radius:14px}
+ .f{background:#111827;border:1px solid #2a3550;border-radius:8px;padding:.5rem .6rem;width:100%;color:#e8e4da}
+ .f:focus{outline:2px solid #f2b13c}
+ .btn{background:#f2b13c;color:#1a1405;font-weight:700;border-radius:8px;padding:.6rem 1rem}
+ .btn2{border:1px solid #2a3550;border-radius:8px;padding:.45rem .8rem;font-size:.85rem}
+ .btn:disabled{opacity:.5}
+</style></head>
+<body class="min-h-screen">
+<main class="max-w-3xl mx-auto p-4 space-y-4">
+ <header><h1 class="text-2xl font-bold">ZeroKey Clipper</h1>
+  <p class="text-sm opacity-70">Paste a YouTube link. Get ranked, captioned clips. No account, no API keys.</p></header>
+
+ <section class="card p-4 space-y-3">
+  <input id="url" class="f" placeholder="Paste YouTube link" inputmode="url">
+  <div id="prev" class="hidden flex gap-3 items-center">
+   <img id="pth" class="w-28 rounded-md"><div class="text-sm min-w-0">
+   <div id="pti" class="font-semibold truncate"></div><div id="pmeta" class="opacity-70"></div></div></div>
+  <div id="perr" class="text-red-400 text-sm"></div>
+  <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
+   <label>Aspect ratio<select id="aspect" class="f"><option>9:16</option><option>1:1</option><option>16:9</option></select></label>
+   <label>Frame mode<select id="frame" class="f"><option value="crop">Center Crop</option><option value="blur">Blurred Fit</option></select></label>
+   <label>Clip length<select id="len" class="f"><option value="15,30">15–30s</option><option value="30,60" selected>30–60s</option></select></label>
+   <label>Max clips<select id="max" class="f"><option>3</option><option selected>5</option></select></label>
+   <label>Subtitles<select id="style" class="f"><option value="yellow">Viral Yellow</option><option value="green">Neon Green</option><option value="white">Clean White</option><option value="none">No Subtitles</option></select></label>
+  </div>
+  <button id="go" class="btn w-full">Find clips</button>
+ </section>
+
+ <section id="prog" class="card p-4 hidden space-y-2">
+  <div class="flex justify-between text-sm"><span id="stage"></span><button id="cancel" class="underline opacity-80">Cancel</button></div>
+  <div class="h-2 rounded bg-[#111827]"><div id="bar" class="h-2 rounded bg-[#f2b13c] transition-all" style="width:0"></div></div>
+  <div id="jerr" class="text-red-400 text-sm"></div>
+ </section>
+
+ <section id="dash" class="hidden space-y-3">
+  <div class="flex justify-between items-center"><h2 class="font-semibold">Your clips</h2>
+   <a id="zip" class="btn2" href="#">Download all (ZIP)</a></div>
+  <div id="clips" class="space-y-4"></div>
+ </section>
+</main>
+<script>
+const $=id=>document.getElementById(id); let job=null, es=null, t=null;
+const fmt=s=>{s=Math.round(s);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+const api=(p,b)=>fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||"Request failed");return d});
+
+$("url").addEventListener("input",()=>{clearTimeout(t);$("perr").textContent="";$("prev").classList.add("hidden");
+ const u=$("url").value.trim(); if(!u)return;
+ t=setTimeout(async()=>{try{const d=await api("/api/inspect",{url:u});
+  $("pth").src=d.thumbnail||"";$("pti").textContent=d.title;
+  $("pmeta").textContent=`${d.channel||""} · ${fmt(d.duration||0)}${d.has_heatmap?" · Most Replayed data found":""}`;
+  $("prev").classList.remove("hidden")}catch(e){$("perr").textContent=e.message}},500)});
+
+$("go").onclick=async()=>{
+ const [mn,mx]=$("len").value.split(",").map(Number);
+ $("go").disabled=true;$("jerr").textContent="";$("clips").innerHTML="";$("dash").classList.add("hidden");
+ try{const d=await api("/api/jobs",{url:$("url").value.trim(),aspect:$("aspect").value,frame:$("frame").value,minlen:mn,maxlen:mx,max_clips:+$("max").value,style:$("style").value});
+  job=d.job_id;$("zip").href=`/api/jobs/${job}/zip`;$("prog").classList.remove("hidden");listen()}
+ catch(e){$("perr").textContent=e.message;$("go").disabled=false}};
+$("cancel").onclick=()=>job&&api(`/api/jobs/${job}/cancel`);
+
+function listen(){ if(es)es.close(); es=new EventSource(`/api/jobs/${job}/events`);
+ es.onmessage=e=>{const s=JSON.parse(e.data);
+  if(s.status==="gone"){es.close();$("jerr").textContent="This job expired. Start again.";return}
+  $("stage").textContent=s.stage;$("bar").style.width=s.progress+"%";$("jerr").textContent=s.error||"";
+  if(s.clips.length){$("dash").classList.remove("hidden");s.clips.forEach(draw)}
+  if(["done","error","cancelled"].includes(s.status)&&!s.clips.some(c=>c.busy)){$("go").disabled=false;es.close()}};
+ es.onerror=()=>{es.close();$("go").disabled=false}}
+
+function draw(c){
+ let el=$("c"+c.id);
+ if(!el){el=document.createElement("article");el.id="c"+c.id;el.className="card p-3 space-y-2";
+  el.innerHTML=`<div class="flex justify-between items-start gap-2"><div class="font-semibold" data-k="title"></div>
+   <div class="text-right shrink-0"><div class="text-xl font-bold text-[#f2b13c]" data-k="score"></div><div class="text-xs opacity-70" data-k="badge"></div></div></div>
+   <div data-k="vid" class="text-sm opacity-70"></div>
+   <div class="grid grid-cols-2 gap-2 text-sm"><label>Start (s)<input data-k="s" type="number" step="0.1" class="f"></label><label>End (s)<input data-k="e" type="number" step="0.1" class="f"></label></div>
+   <label class="text-sm block">Caption text (fix typos)<textarea data-k="txt" rows="3" class="f"></textarea></label>
+   <div class="flex flex-wrap gap-2"><button class="btn" data-k="re">Re-render clip</button>
+   <a class="btn2" data-k="mp4">Download MP4</a><a class="btn2" data-k="srt">Download .srt</a></div>`;
+  $("clips").appendChild(el);
+  q(el,"s").value=c.start;q(el,"e").value=c.end;q(el,"txt").value=c.text||"";
+  q(el,"re").onclick=async()=>{try{await api(`/api/jobs/${job}/clips/${c.id}/render`,{start:+q(el,"s").value,end:+q(el,"e").value,text:q(el,"txt").value});$("go").disabled=true;listen()}catch(e){$("jerr").textContent=e.message}};
+  q(el,"mp4").href=`/api/jobs/${job}/clips/${c.id}/mp4`;q(el,"srt").href=`/api/jobs/${job}/clips/${c.id}/srt`}
+ q(el,"title").textContent=c.title;q(el,"score").textContent=c.viral_score;q(el,"badge").textContent=c.badge;
+ const v=q(el,"vid");
+ if(c.busy){v.dataset.rev="";v.textContent=c.ready?"Re-rendering…":"Rendering…"}
+ else if(c.ready&&v.dataset.rev!=c.rev){v.dataset.rev=c.rev;v.className="";
+  v.innerHTML=`<video controls playsinline preload="metadata" class="w-full rounded-lg max-h-[70vh] bg-black" src="/api/jobs/${job}/clips/${c.id}/mp4?v=${c.rev}"></video><div class="text-xs opacity-70 mt-1">${fmt(c.start)} – ${fmt(c.end)}</div>`;
+  if(!q(el,"txt").value)q(el,"txt").value=c.text||""}
+ else if(!c.ready&&!c.busy)v.textContent="Waiting in queue…"}
+const q=(el,k)=>el.querySelector(`[data-k="${k}"]`);
+</script></body></html>
